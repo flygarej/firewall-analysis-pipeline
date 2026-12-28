@@ -35,7 +35,7 @@ See the bin/
 
 ### Database
 The database folder contains files needed to set up a PostgreSQL database that holds log data. 
-You will need to set up the user/password yourself.
+You will need to set up users loguser and fw_ingest passwords yourself.
 
 ### Binaries/scripts
 The bin folder contains scripts that can be used to pull JSON data from a logserver into the database

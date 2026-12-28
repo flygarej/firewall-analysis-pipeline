@@ -17,11 +17,11 @@ Uncomment the module and input, old syntax:
 ```rsyslog
 # provides UDP syslog reception
 module(load="imudp")
-input(type="imudp" port="514")
+input(type="imudp" port="514" ruleset="remote")
 
 # provides TCP syslog reception
 module(load="imtcp")
-input(type="imtcp" port="514")
+input(type="imtcp" port="514" ruleset="remote")
 ```
 
 Set up your router to send drop events to the rsyslog host and verify that you can see the messages appear in that hosts syslog.

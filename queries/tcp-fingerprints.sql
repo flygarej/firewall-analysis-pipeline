@@ -12,6 +12,7 @@
   	    AND net_flag_syn
   	    AND net_ttl IS NOT NULL
   	    AND net_window IS NOT NULL
+	    AND reported_at >= now() - interval '7 days'
 	GROUP BY net_src_ip, net_ttl, net_window
 	HAVING count(*) >= 5
 	ORDER BY hits DESC;

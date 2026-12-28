@@ -19,14 +19,22 @@ Jun 19 23:46:33 router-name router_name [fw-rule-name] DESCR="[description]Block
 The ruleset in the file will create a JSON object containing all the data found in the log entry above.
 As this will most certainly differ between routers, you will need to tweak the rsyslog config.
 
+Samples from my config in rsyslog directory.
+
+### Logrotate
+As you start collecting logfiles you will want to add log rotation.
+Sample config in logrotate directory..
+
 ### JQ
 In the jq folder you will find a jq filter that extracts incoming JSON log files
 record by record and transform them to a format suitable for the PosgreSQL db.
 The scripts in the bin folder assumes the jqfilter.jq file is in the project root, so 
 there's a copy of it there as well at the moment.
+This script is useful if you want to do manual ingestion of JSON log files to the database.
+See the bin/
 
-### SQL
-The sql folder contains files needed to set up a PostgreSQL database that holds log data. 
+### Database
+The database folder contains files needed to set up a PostgreSQL database that holds log data. 
 You will need to set up the user/password yourself.
 
 ### Binaries/scripts
@@ -37,4 +45,9 @@ root. See config.env.example for how that is done.
 
 The scripts to transfer data are set up to transfer all data from __yesterday__ to ensure all data are added properly.
 It's possible to have data added as they arrive, and this project will probably head in that direction later on.
+
+### Passwords???
+As you might notice there's no passwords in this repo. 
+All scripts either assume you have a ~/.pgpass file or have set the PGPASSWORD environment variable.
+The rsyslog action assymes the fw_ingest password is in file /etc/rsyslog-pgpass with 600 file permission. 
 

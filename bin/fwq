@@ -12,12 +12,26 @@ DB_PORT="${DB_PORT:-5432}"
 DB_NAME="${DB_NAME:-logdb}"
 DB_USER="${DB_USER:-loguser}"
 
-PSQL=(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1)
+PSQL=(
+    psql
+    -q
+    -X
+    -p pager=off
+    -h "$DB_HOST"
+    -p "$DB_PORT"
+    -U "$DB_USER"
+    -d "$DB_NAME"
+    -v ON_ERROR_STOP=1)
 
 usage() {
     echo "Usage:"
     echo "  fwq <query-name>"
     echo "  fwq ports-by-source <ip-or-subnet>"
+    echo "  fwq abuse-report <ip-or-subnet>"
+    echo "  fwq hits-by-date <date>"
+    echo "  fwq hits-by-subnet24-day <date>"
+    echo "  fwq latest-raw <ip-or-subnet>"
+    echo "  fwq cleanup"
     echo
     echo "Available queries:"
     find "$SQL_DIR" -maxdepth 1 -type f -name '*.sql' \
@@ -40,6 +54,40 @@ sql_file="$SQL_DIR/$query.sql"
 }
 
 case "$query" in
+    
+    cleanup|cleanup_full)
+	count=$(
+	    "${PSQL[@]}" -At -c "
+            SELECT count(*)
+            FROM firewall.events
+            WHERE reported_at < now() - interval '1 month';
+    	"
+)
+
+	echo "Rows to delete: $count"
+	read -r -p "Proceed with cleanup? [y/N] " answer
+
+	case "$answer" in
+	    y|Y|yes|YES)
+		"${PSQL[@]}" -c "
+            	DELETE FROM firewall.events
+            	WHERE reported_at < now() - interval '1 month';
+        	"
+		case "$query" in
+		    cleanup)
+			"${PSQL[@]}" -c "VACUUM (ANALYZE) firewall.events;"
+			;;
+		    cleanup_full)
+			"${PSQL[@]}" -c "VACUUM (full,ANALYZE) firewall.events;"
+			;;
+		    esac
+		;;
+	    *)
+		echo "Cleanup cancelled."
+		;;
+	esac
+	;;
+    
     ports-by-source)
         [[ $# -ge 2 ]] || {
             echo "Missing argument." >&2
@@ -49,6 +97,53 @@ case "$query" in
 
         "${PSQL[@]}" \
             -v subnet="$2" \
+            -f "$sql_file"
+        ;;
+
+    abuse-report)
+    [[ $# -ge 2 ]] || {
+        echo "Missing argument." >&2
+        echo "Usage: fwq abuse-report <ip-or-subnet>" >&2
+        exit 1
+    }
+
+    "${PSQL[@]}" \
+        -v subnet="$2" \
+        -f "$sql_file"
+    ;;
+
+    hits-by-subnet24-day)
+    [[ $# -ge 2 ]] || {
+        echo "Usage: fwq hits-by-subnet24-day <YYYY-MM-DD>" >&2
+        exit 1
+    }
+
+    "${PSQL[@]}" \
+        -v day="$2" \
+        -f "$sql_file"
+    ;;
+
+    hits-by-date)
+    [[ $# -ge 2 ]] || {
+        echo "Usage: fwq hits-by-date <YYYY-MM-DD>" >&2
+        exit 1
+    }
+
+    "${PSQL[@]}" \
+        -v day="$2" \
+        -f "$sql_file"
+    ;;
+
+    
+    latest-raw)
+        [[ $# -eq 2 ]] || {
+            echo "Usage: fwq latest-raw <ip-or-subnet>" >&2
+            exit 1
+        }
+
+        "${PSQL[@]}" \
+            -v subnet="$2" \
+            -At \
             -f "$sql_file"
         ;;
 

@@ -1,0 +1,15 @@
+/var/log/remotelogs/*/*.log {
+        daily
+        missingok
+        rotate 14
+        delaycompress
+        compress
+        notifempty
+        create 0640 syslog adm
+        sharedscripts
+# Below was commented, might have caused logs to stop after rotation
+        postrotate
+            #systemctl restart rsyslog
+            systemctl kill -s HUP rsyslog >/dev/null 2>&1 || true
+        endscript
+}

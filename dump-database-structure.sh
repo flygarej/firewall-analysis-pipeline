@@ -1,5 +1,5 @@
 #!/bin/bash
-
+set -e
 mkdir -p database
 
 echo "Saving database structure excluding data"

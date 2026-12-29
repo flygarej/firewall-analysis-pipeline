@@ -9,7 +9,7 @@ and stored in a PostgreSQL database.
 ## Parts:
 
 ### Rsyslog
-The rsyslog-remotelogexample.conf is a template for rsyslog 8.2312 (Standard version in Ubuntu 24.10)
+The files under rsyslog are templates for rsyslog 8.2312 (Standard version in Ubuntu 24.10)
 that handles some of the quirks of that version. If you use an older/newer version, expect 
 some friction...
 

@@ -10,6 +10,7 @@
 	WHERE net_protocol = 'tcp'
   	    AND net_flag_syn
   	    AND net_seq IS NOT NULL
+	    AND reported_at >= now() - interval '7 days'
 	GROUP BY net_src_ip, net_seq
 	HAVING count(*) >= 5
 	ORDER BY hits DESC;"

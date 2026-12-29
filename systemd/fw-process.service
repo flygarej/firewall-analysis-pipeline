@@ -1,0 +1,24 @@
+[Unit]
+Description=Promote staged firewall events
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fw-process
+Group=fw-process
+
+Environment=PGPASSFILE=/etc/fw-process.pgpass
+Environment=PGCONNECT_TIMEOUT=5
+Environment="PGOPTIONS=-c statement_timeout=25000"
+
+ExecStart=/usr/bin/psql -X -w -v ON_ERROR_STOP=1 -At -h helper -p 31432 -U fw_process -d logdb -c "SELECT 'processed=' || processed || ' failed=' || failed FROM firewall.promote_stream_batch(1000);"
+
+TimeoutStartSec=40s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+

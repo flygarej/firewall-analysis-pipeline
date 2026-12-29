@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-REMOTE_HOST="${REMOTE_HOST:-localhost}"
-REMOTE_FILE="${1:-/var/log/remotelogs/firewall.log.1}"
-
-DB_HOST="${DB_HOST:-helper}"
-DB_PORT="${DB_PORT:-31432}"
-DB_USER="${DB_USER:-loguser}"
-DB_NAME="${DB_NAME:-logdb}"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(dirname "$SCRIPT_DIR")"
+
+[[ -f "$BASE_DIR/config.env" ]] && source "$BASE_DIR/config.env"
+
+REMOTE_HOST="${REMOTE_HOST:-localhost}"
+REMOTE_FILE="${REMOTE_FILE:-/var/log/remotelogs/firewall.log.1}"
+
+DB_HOST="${DB_HOST:-localhost}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-loguser}"
+DB_NAME="${DB_NAME:-logdb}"
 
 JQ_FILTER="${JQ_FILTER:-$BASE_DIR/jqfilter.jq}"
 
@@ -50,8 +52,8 @@ if [[ "$already" == "t" ]]; then
     exit 0
 fi
 
-echo "Transforming with jq"
-jq -c -f "$JQ_FILTER" < "$tmp_raw" > "$tmp_json"
+echo "Cleaning from NUL and Transforming with jq"
+tr -d '\000' < "$tmp_raw" | jq -c -f "$JQ_FILTER" > "$tmp_json"
 
 rows="$(wc -l < "$tmp_json")"
 

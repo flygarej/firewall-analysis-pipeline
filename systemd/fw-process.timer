@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically promote staged firewall events
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=fw-process.service
+
+[Install]
+WantedBy=timers.target
+

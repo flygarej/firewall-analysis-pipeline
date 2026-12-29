@@ -1,0 +1,24 @@
+[Unit]
+Description=Purge expired firewall staging records
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=fw-process
+Group=fw-process
+
+Environment=PGPASSFILE=/etc/fw-process.pgpass
+Environment=PGCONNECT_TIMEOUT=5
+Environment="PGOPTIONS=-c statement_timeout=120000"
+
+ExecStart=/usr/bin/psql -X -w -v ON_ERROR_STOP=1 -At -h helper -p 31432 -U fw_process -d logdb -c "SELECT 'purged=' || firewall.purge_processed_stream();"
+
+TimeoutStartSec=150s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+

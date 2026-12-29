@@ -1,6 +1,7 @@
 {
   # text
   event_type: ."$!".event.kind,
+  event_uuid: .uuid,
   # integer
   parser_version: (."$!".event.parser_version | tonumber?),
   # timestamptz

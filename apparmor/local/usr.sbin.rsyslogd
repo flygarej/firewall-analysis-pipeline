@@ -1,0 +1,2 @@
+# Allow rsyslog to read PostgreSQL ingestion credentials
+/etc/rsyslog-pgpass r,

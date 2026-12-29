@@ -324,7 +324,7 @@ CREATE TABLE firewall.classification_rules (
     evidence text,
     verified_at timestamp with time zone,
     net_src_port integer,
-    CONSTRAINT classification_rules_check CHECK ((num_nonnulls(src_network, dst_network, net_iface, fw_zone, net_protocol, net_dst_port, net_ttl) > 0)),
+    CONSTRAINT classification_rules_check CHECK ((num_nonnulls(src_network, dst_network, net_iface, fw_zone, net_protocol, net_src_port, net_dst_port, net_ttl) > 0)),
     CONSTRAINT classification_rules_confidence_check CHECK ((confidence = ANY (ARRAY['high'::text, 'medium'::text, 'low'::text]))),
     CONSTRAINT classification_rules_net_src_port_check CHECK (((net_src_port >= 0) AND (net_src_port <= 65535)))
 );

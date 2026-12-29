@@ -14,7 +14,8 @@ WHERE reported_at >= now() - interval '7 days'
   AND traffic_class IN (
       'suspected_port_scanner',
       'known_external_scanner',
-      'unclassified_external'
+      'unclassified_external',
+      'unclassified'
   )
 GROUP BY net_src_ip
 ORDER BY hits DESC

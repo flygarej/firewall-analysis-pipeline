@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ScyUEKDhfpD1EjjAt4CtVxr542aZQfAI5GSr7jmVqGpedlJVOJgK03XAXYVBer2
+\restrict JidSeUWQLXh8DXnkXlCir7pbEafySsnwDGMdIQveB94gutmzUhME0edhtsvfMGq
 
 -- Dumped from database version 18.4 (Debian 18.4-1.pgdg13+1)
 -- Dumped by pg_dump version 18.7 (Ubuntu 18.7-0ubuntu0.26.04.1)
@@ -129,6 +129,100 @@ $$;
 ALTER FUNCTION firewall.ipv4_to_bigint(ip inet) OWNER TO loguser;
 
 --
+-- Name: promote_stream_batch(integer); Type: FUNCTION; Schema: firewall; Owner: postgres
+--
+
+CREATE FUNCTION firewall.promote_stream_batch(p_limit integer) RETURNS TABLE(processed integer, failed integer)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    r record;
+    v_event_id bigint;
+    v_sqlstate text;
+    v_message text;
+BEGIN
+    IF p_limit IS NULL OR p_limit < 1 THEN
+        RAISE EXCEPTION 'Invalid batch size: %', p_limit;
+    END IF;
+
+    processed := 0;
+    failed := 0;
+
+    FOR r IN
+        SELECT s.id, s.payload
+        FROM firewall.stream_staging AS s
+        WHERE s.processed_at IS NULL
+          AND s.processed_event_id IS NULL
+          AND s.failed_at IS NULL
+          AND s.payload->>'uuid' IS NOT NULL
+        ORDER BY s.id
+        LIMIT p_limit
+        FOR UPDATE SKIP LOCKED
+    LOOP
+        v_event_id := NULL;
+        v_sqlstate := NULL;
+        v_message := NULL;
+
+        BEGIN
+            v_event_id := firewall.insert_event(
+                firewall.transform_event(r.payload)
+            );
+
+        EXCEPTION
+            WHEN data_exception
+              OR not_null_violation
+              OR check_violation
+            THEN
+                GET STACKED DIAGNOSTICS
+                    v_sqlstate = RETURNED_SQLSTATE,
+                    v_message = MESSAGE_TEXT;
+        END;
+
+        IF v_sqlstate IS NULL THEN
+            UPDATE firewall.stream_staging
+            SET processed_at = clock_timestamp(),
+                processed_event_id = v_event_id
+            WHERE id = r.id;
+
+            processed := processed + 1;
+        ELSE
+            UPDATE firewall.stream_staging
+            SET failed_at = clock_timestamp(),
+                failure_sqlstate = v_sqlstate,
+                failure_message = v_message
+            WHERE id = r.id;
+
+            failed := failed + 1;
+        END IF;
+    END LOOP;
+
+    RETURN NEXT;
+END;
+$$;
+
+
+ALTER FUNCTION firewall.promote_stream_batch(p_limit integer) OWNER TO postgres;
+
+--
+-- Name: purge_processed_stream(); Type: FUNCTION; Schema: firewall; Owner: loguser
+--
+
+CREATE FUNCTION firewall.purge_processed_stream() RETURNS bigint
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    WITH removed AS (
+        DELETE FROM firewall.stream_staging
+        WHERE processed_at < now() - interval '7 days'
+        RETURNING 1
+    )
+    SELECT count(*) FROM removed;
+$$;
+
+
+ALTER FUNCTION firewall.purge_processed_stream() OWNER TO loguser;
+
+--
 -- Name: transform_event(jsonb); Type: FUNCTION; Schema: firewall; Owner: postgres
 --
 
@@ -207,6 +301,52 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: classification_rules; Type: TABLE; Schema: firewall; Owner: postgres
+--
+
+CREATE TABLE firewall.classification_rules (
+    id bigint NOT NULL,
+    rule_name text NOT NULL,
+    priority integer DEFAULT 100 NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    src_network cidr,
+    dst_network cidr,
+    net_iface text,
+    fw_zone text,
+    net_protocol text,
+    net_dst_port integer,
+    net_ttl integer,
+    traffic_class text NOT NULL,
+    source_name text,
+    organization text,
+    confidence text NOT NULL,
+    reason text NOT NULL,
+    evidence text,
+    verified_at timestamp with time zone,
+    net_src_port integer,
+    CONSTRAINT classification_rules_check CHECK ((num_nonnulls(src_network, dst_network, net_iface, fw_zone, net_protocol, net_dst_port, net_ttl) > 0)),
+    CONSTRAINT classification_rules_confidence_check CHECK ((confidence = ANY (ARRAY['high'::text, 'medium'::text, 'low'::text]))),
+    CONSTRAINT classification_rules_net_src_port_check CHECK (((net_src_port >= 0) AND (net_src_port <= 65535)))
+);
+
+
+ALTER TABLE firewall.classification_rules OWNER TO postgres;
+
+--
+-- Name: classification_rules_id_seq; Type: SEQUENCE; Schema: firewall; Owner: postgres
+--
+
+ALTER TABLE firewall.classification_rules ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME firewall.classification_rules_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: event_staging; Type: TABLE; Schema: firewall; Owner: loguser
 --
 
@@ -263,6 +403,79 @@ CREATE TABLE firewall.events (
 
 
 ALTER TABLE firewall.events OWNER TO loguser;
+
+--
+-- Name: events_enriched; Type: VIEW; Schema: firewall; Owner: postgres
+--
+
+CREATE VIEW firewall.events_enriched AS
+ SELECT e.id,
+    e.event_type,
+    e.parser_version,
+    e.reported_at,
+    e.received_at,
+    e.observer_host,
+    e.observer_ip,
+    e.observer_name,
+    e.fw_rule_key,
+    e.fw_rule_id,
+    e.fw_zone,
+    e.fw_action,
+    e.net_iface,
+    e.net_ip_family,
+    e.net_src_ip,
+    e.net_dst_ip,
+    e.net_protocol,
+    e.net_src_port,
+    e.net_dst_port,
+    e.net_ttl,
+    e.net_seq,
+    e.net_window,
+    e.net_flag_syn,
+    e.net_flag_ack,
+    e.net_flag_fin,
+    e.net_flag_rst,
+    e.net_flag_psh,
+    e.net_flag_urg,
+    e.raw_message,
+    e.inserted_at,
+    e.received_tz,
+    e.reported_tz,
+    e.mirai_signature,
+    e.event_uuid,
+    COALESCE(r.traffic_class, 'unclassified'::text) AS traffic_class,
+    r.rule_name AS classification_rule,
+    r.source_name,
+    r.organization AS source_organization,
+    r.confidence AS classification_confidence,
+    r.reason AS classification_reason
+   FROM (firewall.events e
+     LEFT JOIN LATERAL ( SELECT r_1.id,
+            r_1.rule_name,
+            r_1.priority,
+            r_1.enabled,
+            r_1.src_network,
+            r_1.dst_network,
+            r_1.net_iface,
+            r_1.fw_zone,
+            r_1.net_protocol,
+            r_1.net_dst_port,
+            r_1.net_ttl,
+            r_1.traffic_class,
+            r_1.source_name,
+            r_1.organization,
+            r_1.confidence,
+            r_1.reason,
+            r_1.evidence,
+            r_1.verified_at,
+            r_1.net_src_port
+           FROM firewall.classification_rules r_1
+          WHERE (r_1.enabled AND ((r_1.src_network IS NULL) OR (e.net_src_ip <<= (r_1.src_network)::inet)) AND ((r_1.dst_network IS NULL) OR (e.net_dst_ip <<= (r_1.dst_network)::inet)) AND ((r_1.net_iface IS NULL) OR (e.net_iface = r_1.net_iface)) AND ((r_1.fw_zone IS NULL) OR (e.fw_zone = r_1.fw_zone)) AND ((r_1.net_protocol IS NULL) OR (e.net_protocol = r_1.net_protocol)) AND ((r_1.net_src_port IS NULL) OR (e.net_src_port = r_1.net_src_port)) AND ((r_1.net_dst_port IS NULL) OR (e.net_dst_port = r_1.net_dst_port)) AND ((r_1.net_ttl IS NULL) OR (e.net_ttl = r_1.net_ttl)))
+          ORDER BY r_1.priority, (masklen((r_1.src_network)::inet)) DESC NULLS LAST, r_1.id
+         LIMIT 1) r ON (true));
+
+
+ALTER VIEW firewall.events_enriched OWNER TO postgres;
 
 --
 -- Name: events_id_seq; Type: SEQUENCE; Schema: firewall; Owner: loguser
@@ -376,7 +589,12 @@ CREATE TABLE firewall.stream_staging (
     ingested_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     payload jsonb NOT NULL,
     processed_at timestamp with time zone,
-    processed_event_id bigint
+    processed_event_id bigint,
+    failed_at timestamp with time zone,
+    failure_sqlstate text,
+    failure_message text,
+    CONSTRAINT stream_staging_failure_state_check CHECK ((((failed_at IS NULL) AND (failure_sqlstate IS NULL) AND (failure_message IS NULL)) OR ((failed_at IS NOT NULL) AND (failure_sqlstate IS NOT NULL) AND (failure_message IS NOT NULL) AND (processed_at IS NULL) AND (processed_event_id IS NULL)))),
+    CONSTRAINT stream_staging_processing_state_check CHECK (((processed_at IS NULL) = (processed_event_id IS NULL)))
 );
 
 
@@ -449,6 +667,22 @@ ALTER TABLE ONLY firewall.events ALTER COLUMN id SET DEFAULT nextval('firewall.e
 --
 
 ALTER TABLE ONLY firewall.imported_files ALTER COLUMN id SET DEFAULT nextval('firewall.imported_files_id_seq'::regclass);
+
+
+--
+-- Name: classification_rules classification_rules_pkey; Type: CONSTRAINT; Schema: firewall; Owner: postgres
+--
+
+ALTER TABLE ONLY firewall.classification_rules
+    ADD CONSTRAINT classification_rules_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: classification_rules classification_rules_rule_name_key; Type: CONSTRAINT; Schema: firewall; Owner: postgres
+--
+
+ALTER TABLE ONLY firewall.classification_rules
+    ADD CONSTRAINT classification_rules_rule_name_key UNIQUE (rule_name);
 
 
 --
@@ -540,6 +774,13 @@ CREATE UNIQUE INDEX events_uuid_uq ON firewall.events USING btree (event_uuid) W
 
 
 --
+-- Name: stream_staging_pending_idx; Type: INDEX; Schema: firewall; Owner: loguser
+--
+
+CREATE INDEX stream_staging_pending_idx ON firewall.stream_staging USING btree (id) WHERE ((processed_at IS NULL) AND (processed_event_id IS NULL) AND (failed_at IS NULL) AND ((payload ->> 'uuid'::text) IS NOT NULL));
+
+
+--
 -- Name: stream_staging_uuid_uq; Type: INDEX; Schema: firewall; Owner: loguser
 --
 
@@ -551,18 +792,338 @@ CREATE UNIQUE INDEX stream_staging_uuid_uq ON firewall.stream_staging USING btre
 --
 
 GRANT USAGE ON SCHEMA firewall TO fw_ingest;
+GRANT USAGE ON SCHEMA firewall TO fw_process;
 
 
 --
--- Name: TABLE stream_staging; Type: ACL; Schema: firewall; Owner: loguser
+-- Name: FUNCTION insert_event(j jsonb); Type: ACL; Schema: firewall; Owner: loguser
 --
 
-GRANT INSERT ON TABLE firewall.stream_staging TO fw_ingest;
+GRANT ALL ON FUNCTION firewall.insert_event(j jsonb) TO fw_process;
+
+
+--
+-- Name: FUNCTION promote_stream_batch(p_limit integer); Type: ACL; Schema: firewall; Owner: postgres
+--
+
+REVOKE ALL ON FUNCTION firewall.promote_stream_batch(p_limit integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION firewall.promote_stream_batch(p_limit integer) TO loguser;
+GRANT ALL ON FUNCTION firewall.promote_stream_batch(p_limit integer) TO fw_process;
+
+
+--
+-- Name: FUNCTION purge_processed_stream(); Type: ACL; Schema: firewall; Owner: loguser
+--
+
+REVOKE ALL ON FUNCTION firewall.purge_processed_stream() FROM PUBLIC;
+GRANT ALL ON FUNCTION firewall.purge_processed_stream() TO fw_process;
+
+
+--
+-- Name: FUNCTION transform_event(j jsonb); Type: ACL; Schema: firewall; Owner: postgres
+--
+
+GRANT ALL ON FUNCTION firewall.transform_event(j jsonb) TO fw_process;
+
+
+--
+-- Name: TABLE classification_rules; Type: ACL; Schema: firewall; Owner: postgres
+--
+
+GRANT SELECT ON TABLE firewall.classification_rules TO loguser;
+
+
+--
+-- Name: COLUMN events.id; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(id) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.event_type; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(event_type) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.parser_version; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(parser_version) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.reported_at; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(reported_at) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.received_at; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(received_at) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.observer_host; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(observer_host) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.observer_ip; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(observer_ip) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.observer_name; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(observer_name) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.fw_rule_key; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(fw_rule_key) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.fw_rule_id; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(fw_rule_id) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.fw_zone; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(fw_zone) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.fw_action; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(fw_action) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_iface; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_iface) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_ip_family; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_ip_family) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_src_ip; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_src_ip) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_dst_ip; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_dst_ip) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_protocol; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_protocol) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_src_port; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_src_port) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_dst_port; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_dst_port) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_ttl; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_ttl) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_seq; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_seq) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_window; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_window) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_syn; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_syn) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_ack; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_ack) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_fin; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_fin) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_rst; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_rst) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_psh; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_psh) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.net_flag_urg; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(net_flag_urg) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.raw_message; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(raw_message) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.received_tz; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(received_tz) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.reported_tz; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(reported_tz) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: COLUMN events.event_uuid; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(event_uuid),INSERT(event_uuid) ON TABLE firewall.events TO fw_process;
+
+
+--
+-- Name: TABLE events_enriched; Type: ACL; Schema: firewall; Owner: postgres
+--
+
+GRANT SELECT ON TABLE firewall.events_enriched TO loguser;
+
+
+--
+-- Name: SEQUENCE events_id_seq; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT USAGE ON SEQUENCE firewall.events_id_seq TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.id; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(id) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.payload; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT INSERT(payload) ON TABLE firewall.stream_staging TO fw_ingest;
+GRANT SELECT(payload) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.processed_at; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(processed_at),UPDATE(processed_at) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.processed_event_id; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(processed_event_id),UPDATE(processed_event_id) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.failed_at; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT SELECT(failed_at),UPDATE(failed_at) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.failure_sqlstate; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT UPDATE(failure_sqlstate) ON TABLE firewall.stream_staging TO fw_process;
+
+
+--
+-- Name: COLUMN stream_staging.failure_message; Type: ACL; Schema: firewall; Owner: loguser
+--
+
+GRANT UPDATE(failure_message) ON TABLE firewall.stream_staging TO fw_process;
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ScyUEKDhfpD1EjjAt4CtVxr542aZQfAI5GSr7jmVqGpedlJVOJgK03XAXYVBer2
+\unrestrict JidSeUWQLXh8DXnkXlCir7pbEafySsnwDGMdIQveB94gutmzUhME0edhtsvfMGq
 
